@@ -30,7 +30,7 @@ func TestClusterCalls(t *testing.T) {
 		case "GET /api/v1/clusters/tc-1":
 			_, _ = w.Write([]byte(`{"id":"tc-1","name":"lab","phase":"ready"}`))
 		case "POST /api/v1/clusters":
-			var req models.CreateTrainingClusterRequest
+			var req models.CreateClusterRequest
 			b, _ := io.ReadAll(r.Body)
 			if json.Unmarshal(b, &req) != nil || req.Name != "lab" || req.Plan != "small" || req.Username != "" {
 				t.Errorf("create body %s", b)
@@ -68,7 +68,7 @@ func TestClusterCalls(t *testing.T) {
 	if cl, err := c.GetCluster(ctx, "tc-1"); err != nil || cl.Phase != "ready" {
 		t.Fatalf("get %v %v", cl, err)
 	}
-	if cl, err := c.CreateCluster(ctx, models.CreateTrainingClusterRequest{Name: "lab", Plan: "small"}); err != nil || cl.Phase != "provisioning" {
+	if cl, err := c.CreateCluster(ctx, models.CreateClusterRequest{Name: "lab", Plan: "small"}); err != nil || cl.Phase != "provisioning" {
 		t.Fatalf("create %v %v", cl, err)
 	}
 	if err := c.DeleteCluster(ctx, "tc-1"); err != nil {

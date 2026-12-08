@@ -3,7 +3,7 @@ module github.com/k8shell-io/k8shell-go
 go 1.27.3
 
 require (
-	github.com/k8shell-io/common v0.65.20-0.20261202221745-ab6f58e3508b
+	github.com/k8shell-io/common v0.65.20
 	gopkg.in/yaml.v3 v3.0.1
 )
 
