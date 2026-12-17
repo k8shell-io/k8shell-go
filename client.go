@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -83,6 +84,18 @@ func WithInsecure() Option {
 		c.http.Transport = &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
 		}
+	}
+}
+
+// WithRootCAs makes the client verify the server's certificate against pool
+// instead of the system's certificate authorities: for an installation
+// whose certificates come from a private CA, pass the system pool with that
+// CA added. Options apply in order: a later [WithInsecure] replaces it.
+func WithRootCAs(pool *x509.CertPool) Option {
+	return func(c *Client) {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		c.http.Transport = t
 	}
 }
 
