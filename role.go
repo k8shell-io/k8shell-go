@@ -60,14 +60,3 @@ func (c *Client) UpdateRole(ctx context.Context, org, name string, req models.Ro
 func (c *Client) DeleteRole(ctx context.Context, org, name string) error {
 	return c.delete(ctx, "/api/v1/organizations/"+org+"/roles/"+name)
 }
-
-// AddRoleBlueprints grants a role one or more blueprints, in addition to any
-// existing ones; every user holding the role gains access to them.
-func (c *Client) AddRoleBlueprints(ctx context.Context, org, name string, blueprints []string) error {
-	return c.post(ctx, "/api/v1/organizations/"+org+"/roles/"+name+"/blueprints", models.RoleBlueprintsRequest{Blueprints: blueprints}, nil)
-}
-
-// RemoveRoleBlueprints revokes one or more blueprints from a role, leaving others untouched.
-func (c *Client) RemoveRoleBlueprints(ctx context.Context, org, name string, blueprints []string) error {
-	return c.deleteWithBody(ctx, "/api/v1/organizations/"+org+"/roles/"+name+"/blueprints", models.RoleBlueprintsRequest{Blueprints: blueprints})
-}

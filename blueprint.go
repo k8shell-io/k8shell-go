@@ -10,7 +10,7 @@ import (
 )
 
 // ComposeBlueprint submits a k8shell file for the named user and returns the
-// blueprint composed by merging it with the user's assigned blueprints.
+// blueprint composed by merging it with the blueprint it is based on.
 // Only admin tokens, or the user themself, may compose their own file.
 func (c *Client) ComposeBlueprint(ctx context.Context, username string, k8shellFile *models.K8shellFile) (*models.Blueprint, error) {
 	var bp models.Blueprint
@@ -18,4 +18,22 @@ func (c *Client) ComposeBlueprint(ctx context.Context, username string, k8shellF
 		return nil, err
 	}
 	return &bp, nil
+}
+
+// SetBlueprintOrgRoles sets the roles whose users in org may use the named
+// global blueprint, replacing those org had set, and returns the result. "*"
+// allows all users of org; no roles removes them. An organization's own
+// blueprints name their roles in their document instead.
+func (c *Client) SetBlueprintOrgRoles(ctx context.Context, org, blueprint string, roles []string) (*models.BlueprintOrgRoles, error) {
+	if roles == nil {
+		roles = []string{}
+	}
+	req := struct {
+		Roles []string `json:"roles"`
+	}{roles}
+	var out models.BlueprintOrgRoles
+	if err := c.put(ctx, "/api/v1/organizations/"+org+"/blueprints/"+blueprint+"/roles", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
