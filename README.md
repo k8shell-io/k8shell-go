@@ -79,9 +79,9 @@ if errors.As(err, &apiErr) {
 | `ListUsers(ctx)` | All users visible to the token |
 | `GetUserProfile(ctx, username)` | A user's profile by username |
 | `UpdateUserProfile(ctx, username, req)` | Partially replace fields on a user's profile |
-| `GetUserBlueprints(ctx, username)` | Blueprint names a user is allowed to use |
+| `GetUserBlueprints(ctx, username)` | Blueprints a user may create workspaces from |
+| `SetBlueprintOrgRoles(ctx, org, blueprint, roles)` | Set an organization's roles on a global blueprint |
 | `AddUserRoles(ctx, username, roles)` / `RemoveUserRoles(...)` | Grant/revoke roles without touching the rest |
-| `AddUserBlueprints(ctx, username, blueprints)` / `RemoveUserBlueprints(...)` | Grant/revoke blueprints without touching the rest |
 | `AddUserKeys(ctx, username, keys)` / `RemoveUserKeys(...)` | Add/remove SSH public keys without touching the rest |
 | `ListUserCredentials(ctx, username)` | External service credentials stored for a user |
 | `GetUserCredential(ctx, username, serviceName)` | A user's credential for one external service |

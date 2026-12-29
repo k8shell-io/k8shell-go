@@ -109,9 +109,11 @@ func (c *Client) SetUserPassword(ctx context.Context, username, password, curren
 	return &u, nil
 }
 
-// GetUserBlueprints returns the blueprint names the named user is allowed to use.
-func (c *Client) GetUserBlueprints(ctx context.Context, username string) ([]string, error) {
-	var blueprints []string
+// GetUserBlueprints returns the blueprints the named user may create workspaces
+// from: those whose roles include one of the user's roles. Templates are listed
+// too (IsTemplate); no workspace can be created from them directly.
+func (c *Client) GetUserBlueprints(ctx context.Context, username string) ([]models.BlueprintSummary, error) {
+	var blueprints []models.BlueprintSummary
 	if err := c.get(ctx, c.userPath(username)+"/blueprints", &blueprints); err != nil {
 		return nil, err
 	}
