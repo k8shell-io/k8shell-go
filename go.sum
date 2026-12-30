@@ -16,8 +16,8 @@ github.com/go-playground/validator/v10 v10.30.5 h1:YyCXvVShZbs2Sm3Mb53eNOlhRXctS
 github.com/go-playground/validator/v10 v10.30.5/go.mod h1:wEqiaov48pXX1kjhc3Da8y0M0Dtg/BK7gurFBLgwFrQ=
 github.com/invopop/jsonschema v0.14.0 h1:MHQqLhvpNUZfw+hM3AZDYK7jxO8FZoQeQM77g8iyZjg=
 github.com/invopop/jsonschema v0.14.0/go.mod h1:ygm6C2EaVNMBDPpaPlnOA2pFAxBnxGjFlMZABxm9n2I=
-github.com/k8shell-io/common v0.65.29 h1:rmIK1LYn12sSjPY2Jca7WkVn+K8aXt+Kinr8TKNo2kE=
-github.com/k8shell-io/common v0.65.29/go.mod h1:8wsCx88kevDv5SQOINX4KfGIlm/t0vSN/KiXtwbpzl8=
+github.com/k8shell-io/common v0.65.30 h1:ojEoP4uZnW2FaZOBC+aze48oKGrUD/bB17LSD4Gyso4=
+github.com/k8shell-io/common v0.65.30/go.mod h1:8wsCx88kevDv5SQOINX4KfGIlm/t0vSN/KiXtwbpzl8=
 github.com/leodido/go-urn v1.5.0 h1:pLqT2kq1zpHW/1D18QMjMpdtX7cekxqtJJjg5ANyWw0=
 github.com/leodido/go-urn v1.5.0/go.mod h1:9BORnCDhdPBJNDEX+w1bJisa8yOKYi116VeO96s4ifE=
 github.com/pb33f/go-yaml v0.1.1 h1:yWGmhVdwzionRnSc/hEJwcfq6PaZL2QdYzyReXBbX7Q=
