@@ -90,6 +90,8 @@ if errors.As(err, &apiErr) {
 | `CreateWorkspace(ctx, req)` | Submit a workspace creation request |
 | `GetWorkspace(ctx, name)` | Workspace details by name |
 | `DeleteWorkspace(ctx, name, deleteData)` | Stop (and optionally delete) a workspace |
+| `Exec(ctx, name, req)` | Run a command in your own workspace and return its output and exit code |
+| `ExecStream(ctx, name, req, stdout, stderr)` | The same, with the output written as it comes |
 | `MonitorWorkspace(ctx, monitorURL)` | Open SSE stream for a workspace job |
 
 ## License
