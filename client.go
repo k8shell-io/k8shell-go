@@ -1,10 +1,11 @@
 // Copyright 2026 The k8shell Authors.
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 package k8shell
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -13,11 +14,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
-
-	"gopkg.in/yaml.v3"
+	"time"
 )
 
 // ErrDryRun is returned by request methods instead of performing the HTTP
@@ -102,7 +103,7 @@ func WithRootCAs(pool *x509.CertPool) Option {
 // New creates an authenticated Client for the given server URL and PAT token.
 func New(server, token string, opts ...Option) *Client {
 	c := &Client{
-		server: server,
+		server: strings.TrimSuffix(strings.TrimRight(server, "/"), "/api/v1"),
 		token:  token,
 		http:   &http.Client{},
 		debugw: os.Stderr,
@@ -119,11 +120,12 @@ func NewAnonymous(server string, opts ...Option) *Client {
 }
 
 // APIError is returned for non-2xx responses and carries the HTTP status code
-// and an optional message from the response body.
+// and, from the response body, an optional message and an optional code that
+// programs can check, such as "limit_reached".
 type APIError struct {
 	StatusCode int
 	Message    string
-	cause      error
+	Code       string
 }
 
 func (e *APIError) Error() string {
@@ -144,15 +146,6 @@ func (e *APIError) Error() string {
 	}
 }
 
-// Unwrap returns the underlying cause, enabling errors.Is/errors.As traversal.
-func (e *APIError) Unwrap() error { return e.cause }
-
-// apiErrorBody is the API's error response shape: {"status": <code>, "msg": "..."}.
-type apiErrorBody struct {
-	Status int    `json:"status"`
-	Msg    string `json:"msg"`
-}
-
 // newAPIError builds an APIError from a non-2xx response, extracting the message
 // from the response body when one is present.
 func newAPIError(resp *http.Response) *APIError {
@@ -161,9 +154,10 @@ func newAPIError(resp *http.Response) *APIError {
 	if err != nil || len(body) == 0 {
 		return apiErr
 	}
-	var eb apiErrorBody
+	var eb ErrorResponse
 	if json.Unmarshal(body, &eb) == nil && eb.Msg != "" {
 		apiErr.Message = eb.Msg
+		apiErr.Code = eb.Code
 	} else {
 		apiErr.Message = strings.TrimSpace(string(body))
 	}
@@ -178,7 +172,7 @@ func (c *Client) maskToken() string {
 }
 
 func (c *Client) debugRequest(req *http.Request) {
-	fmt.Fprintf(c.debugw, "> %s %s\n", req.Method, req.URL)
+	_, _ = fmt.Fprintf(c.debugw, "> %s %s\n", req.Method, req.URL)
 	keys := make([]string, 0, len(req.Header))
 	for k := range req.Header {
 		keys = append(keys, k)
@@ -189,9 +183,9 @@ func (c *Client) debugRequest(req *http.Request) {
 		if k == "Authorization" {
 			v = "Bearer " + c.maskToken()
 		}
-		fmt.Fprintf(c.debugw, "> %s: %s\n", k, v)
+		_, _ = fmt.Fprintf(c.debugw, "> %s: %s\n", k, v)
 	}
-	fmt.Fprintln(c.debugw, ">")
+	_, _ = fmt.Fprintln(c.debugw, ">")
 }
 
 // printCurl writes a curl command reproducing req, including the unmasked
@@ -223,7 +217,7 @@ func (c *Client) printCurl(req *http.Request, body []byte) {
 	if len(body) > 0 {
 		fmt.Fprintf(&b, " \\\n  -d %s", shellQuote(string(body)))
 	}
-	fmt.Fprintln(os.Stdout, b.String())
+	_, _ = fmt.Fprintln(os.Stdout, b.String())
 }
 
 // shellQuote wraps s in single quotes, escaping any embedded single quotes
@@ -233,272 +227,192 @@ func shellQuote(s string) string {
 }
 
 func (c *Client) debugResponse(resp *http.Response) {
-	fmt.Fprintf(c.debugw, "< %s\n", resp.Status)
+	_, _ = fmt.Fprintf(c.debugw, "< %s\n", resp.Status)
 	keys := make([]string, 0, len(resp.Header))
 	for k := range resp.Header {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		fmt.Fprintf(c.debugw, "< %s: %s\n", k, resp.Header.Get(k))
+		_, _ = fmt.Fprintf(c.debugw, "< %s: %s\n", k, resp.Header.Get(k))
 	}
-	fmt.Fprintln(c.debugw, "<")
+	_, _ = fmt.Fprintln(c.debugw, "<")
 }
 
-func (c *Client) get(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.server+path, nil)
-	if err != nil {
-		return err
+// call is one request to the API.
+type call struct {
+	method string
+	path   string // below /api/v1
+	query  url.Values
+	body   any // sent as JSON, or as it is when it is a []byte
+	accept string
+	agent  bool // answered by the workspace's agent
+}
+
+// A workspace that has just started can be Running a moment before its agent
+// takes connections: requests that didn't reach the agent are repeated.
+var (
+	agentStartTimeout  = 15 * time.Second
+	agentRetryInterval = 250 * time.Millisecond
+)
+
+// agentUnreachable tells whether the API server could not connect to the
+// workspace's agent, so that nothing has run.
+func agentUnreachable(err error) bool {
+	var e *APIError
+	return errors.As(err, &e) &&
+		(e.StatusCode == http.StatusServiceUnavailable && strings.Contains(e.Message, "connection refused") ||
+			e.StatusCode == http.StatusInternalServerError && e.Message == "failed to create sftp client")
+}
+
+// send sends a request; the caller closes the response's body. A response
+// that isn't a success is returned as an *APIError.
+func (c *Client) send(ctx context.Context, in call) (*http.Response, error) {
+	until := time.Now().Add(agentStartTimeout)
+	for {
+		resp, err := c.sendOnce(ctx, in)
+		if !in.agent || !agentUnreachable(err) || time.Now().After(until) {
+			return resp, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(agentRetryInterval):
+		}
 	}
+}
+
+func (c *Client) sendOnce(ctx context.Context, in call) (*http.Response, error) {
+	target := c.server + "/api/v1" + in.path
+	if len(in.query) > 0 {
+		target += "?" + in.query.Encode()
+	}
+	var (
+		body        []byte
+		contentType string
+	)
+	switch b := in.body.(type) {
+	case nil:
+	case []byte:
+		body, contentType = b, "application/octet-stream"
+	default:
+		var err error
+		if body, err = json.Marshal(b); err != nil {
+			return nil, err
+		}
+		contentType = "application/json"
+	}
+	req, err := http.NewRequestWithContext(ctx, in.method, target, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	req.Header.Set("Accept", cmp.Or(in.accept, "application/json"))
+	return c.sendRequest(req, body)
+}
+
+// sendRequest adds the token and sends the request; see send.
+func (c *Client) sendRequest(req *http.Request, body []byte) (*http.Response, error) {
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	req.Header.Set("Accept", "application/json")
 	if c.debug {
 		c.debugRequest(req)
 	}
 	if c.curl {
-		c.printCurl(req, nil)
-		return ErrDryRun
+		c.printCurl(req, body)
+		return nil, ErrDryRun
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer resp.Body.Close()
 	if c.debug {
 		c.debugResponse(resp)
 	}
-	if resp.StatusCode >= 400 {
-		return newAPIError(resp)
+	if resp.StatusCode >= 300 {
+		defer func() { _ = resp.Body.Close() }()
+		return nil, newAPIError(resp)
+	}
+	return resp, nil
+}
+
+// do sends a request and reads the JSON of the answer into out, if not nil.
+func (c *Client) do(ctx context.Context, in call, out any) error {
+	resp, err := c.send(ctx, in)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if out == nil || resp.StatusCode == http.StatusNoContent {
+		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-func (c *Client) post(ctx context.Context, path string, body, out any) error {
-	b, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.server+path, bytes.NewReader(b))
-	if err != nil {
-		return err
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if c.debug {
-		c.debugRequest(req)
-	}
-	if c.curl {
-		c.printCurl(req, b)
-		return ErrDryRun
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if c.debug {
-		c.debugResponse(resp)
-	}
-	if resp.StatusCode >= 400 {
-		return newAPIError(resp)
-	}
-	if out != nil && resp.StatusCode != http.StatusNoContent {
-		return json.NewDecoder(resp.Body).Decode(out)
-	}
-	return nil
+// Request calls any endpoint of the API, for those without a method of their
+// own. path is relative to /api/v1 and may have a query, for example
+// "/blueprints/base?org=acme". body is sent as JSON unless it is nil, and the
+// JSON of the answer is read into out unless that is nil.
+func (c *Client) Request(ctx context.Context, method, path string, body, out any) error {
+	return c.do(ctx, call{method: method, path: path, body: body}, out)
 }
 
-// postYAML is like post but sends body YAML-encoded with a text/yaml
-// Content-Type instead of JSON, for the few endpoints that accept a
-// k8shell file directly rather than a JSON API payload. The response is
-// still decoded as JSON, matching the rest of the API.
-func (c *Client) postYAML(ctx context.Context, path string, body any, out any) error {
-	b, err := yaml.Marshal(body)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.server+path, bytes.NewReader(b))
-	if err != nil {
-		return err
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	req.Header.Set("Content-Type", "text/yaml")
-	req.Header.Set("Accept", "application/json")
-	if c.debug {
-		c.debugRequest(req)
-	}
-	if c.curl {
-		c.printCurl(req, b)
-		return ErrDryRun
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if c.debug {
-		c.debugResponse(resp)
-	}
-	if resp.StatusCode >= 400 {
-		return newAPIError(resp)
-	}
-	if out != nil && resp.StatusCode != http.StatusNoContent {
-		return json.NewDecoder(resp.Body).Decode(out)
-	}
-	return nil
+func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {
+	return c.do(ctx, call{method: http.MethodGet, path: path, query: query}, out)
+}
+
+func (c *Client) post(ctx context.Context, path string, body, out any) error {
+	return c.do(ctx, call{method: http.MethodPost, path: path, body: body}, out)
 }
 
 func (c *Client) patch(ctx context.Context, path string, body, out any) error {
-	b, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, c.server+path, bytes.NewReader(b))
-	if err != nil {
-		return err
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if c.debug {
-		c.debugRequest(req)
-	}
-	if c.curl {
-		c.printCurl(req, b)
-		return ErrDryRun
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if c.debug {
-		c.debugResponse(resp)
-	}
-	if resp.StatusCode >= 400 {
-		return newAPIError(resp)
-	}
-	if out != nil && resp.StatusCode != http.StatusNoContent {
-		return json.NewDecoder(resp.Body).Decode(out)
-	}
-	return nil
+	return c.do(ctx, call{method: http.MethodPatch, path: path, body: body}, out)
 }
 
 func (c *Client) put(ctx context.Context, path string, body, out any) error {
-	b, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.server+path, bytes.NewReader(b))
-	if err != nil {
-		return err
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if c.debug {
-		c.debugRequest(req)
-	}
-	if c.curl {
-		c.printCurl(req, b)
-		return ErrDryRun
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if c.debug {
-		c.debugResponse(resp)
-	}
-	if resp.StatusCode >= 400 {
-		return newAPIError(resp)
-	}
-	if out != nil && resp.StatusCode != http.StatusNoContent {
-		return json.NewDecoder(resp.Body).Decode(out)
-	}
-	return nil
+	return c.do(ctx, call{method: http.MethodPut, path: path, body: body}, out)
 }
 
-func (c *Client) delete(ctx context.Context, path string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.server+path, nil)
-	if err != nil {
-		return err
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	if c.debug {
-		c.debugRequest(req)
-	}
-	if c.curl {
-		c.printCurl(req, nil)
-		return ErrDryRun
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if c.debug {
-		c.debugResponse(resp)
-	}
-	if resp.StatusCode >= 400 {
-		return newAPIError(resp)
-	}
-	return nil
+func (c *Client) delete(ctx context.Context, path string, query url.Values, body any) error {
+	return c.do(ctx, call{method: http.MethodDelete, path: path, query: query, body: body}, nil)
 }
 
-func (c *Client) deleteWithBody(ctx context.Context, path string, body any) error {
-	b, err := json.Marshal(body)
+// raw returns the body of the answer as it is.
+func (c *Client) raw(ctx context.Context, in call) ([]byte, error) {
+	resp, err := c.send(ctx, in)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.server+path, bytes.NewReader(b))
-	if err != nil {
-		return err
-	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if c.debug {
-		c.debugRequest(req)
-	}
-	if c.curl {
-		c.printCurl(req, b)
-		return ErrDryRun
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if c.debug {
-		c.debugResponse(resp)
-	}
-	if resp.StatusCode >= 400 {
-		return newAPIError(resp)
-	}
-	return nil
+	defer func() { _ = resp.Body.Close() }()
+	return io.ReadAll(resp.Body)
 }
 
-// userPath returns the API base path for a user-scoped resource.
-// An empty username resolves to /api/v1/me (the token's own user).
-func (c *Client) userPath(username string) string {
+// pageSize is the most the API returns at once.
+const pageSize = 100
+
+// allPages calls fetch for page after page, until one isn't full.
+func allPages[T any](fetch func(limit, offset int64) ([]T, error)) ([]T, error) {
+	var all []T
+	for {
+		page, err := fetch(pageSize, int64(len(all)))
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if len(page) < pageSize {
+			return all, nil
+		}
+	}
+}
+
+// userPath returns the path of a user, below /api/v1. An empty username is
+// the token's own user.
+func userPath(username string) string {
 	if username == "" {
-		return "/api/v1/me"
+		return "/me"
 	}
-	return "/api/v1/users/" + username
+	return "/users/" + url.PathEscape(username)
 }

@@ -1,11 +1,10 @@
 // Copyright 2026 The k8shell Authors.
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 package k8shell
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -13,69 +12,60 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
-
-	"github.com/k8shell-io/common/pkg/models"
 )
 
 // Exec runs a command in one of the token owner's workspaces and returns its
 // output and exit code when it has ended. A non-zero exit code is not an
-// error. At most 1 MiB of each of stdout and stderr is returned; use ExecStream
-// for more, or to get the output as it is written. Cancelling ctx stops the
-// command.
-func (c *Client) Exec(ctx context.Context, workspace string, req models.ExecRequest) (*models.ExecResult, error) {
-	var out models.ExecResult
-	if err := c.post(ctx, "/api/v1/workspaces/"+workspace+"/exec", req, &out); err != nil {
+// error. At most 1 MiB of each of stdout and stderr is returned; use
+// ExecStream for more, or to get the output as it is written. Cancelling ctx
+// stops the command. It needs the permission workspace:exec.
+func (c *Client) Exec(ctx context.Context, workspace string, req ExecRequest) (*ExecResult, error) {
+	var out ExecResult
+	err := c.do(ctx, call{
+		method: http.MethodPost, path: "/workspaces/" + url.PathEscape(workspace) + "/exec",
+		body: req, agent: true,
+	}, &out)
+	if err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
+// ExecStatus is how a command ended. ExitCode is nil when it was stopped, for
+// example by its timeout.
+type ExecStatus struct {
+	ExitCode   *int64 `json:"exitCode"`
+	TimedOut   bool   `json:"timedOut"`
+	DurationMs int64  `json:"durationMs"`
+}
+
 // ExecStream is Exec with the output written to stdout and stderr as it comes,
 // byte for byte and without a limit. A nil writer discards the output.
-func (c *Client) ExecStream(ctx context.Context, workspace string, req models.ExecRequest, stdout, stderr io.Writer) (*models.ExecStatus, error) {
-	stdin, err := req.StdinBytes()
-	if err != nil {
-		return nil, err
+func (c *Client) ExecStream(ctx context.Context, workspace string, req ExecRequest, stdout, stderr io.Writer) (*ExecStatus, error) {
+	stdin := []byte(req.Stdin)
+	if req.Encoding == ExecEncodingBase64 {
+		var err error
+		if stdin, err = base64.StdEncoding.DecodeString(req.Stdin); err != nil {
+			return nil, fmt.Errorf("stdin is not base64: %w", err)
+		}
 	}
-	req.Encoding = models.ExecEncodingBase64
+	req.Encoding = ExecEncodingBase64
 	req.Stdin = base64.StdEncoding.EncodeToString(stdin)
-	b, err := json.Marshal(req)
-	if err != nil {
-		return nil, err
-	}
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.server+"/api/v1/workspaces/"+workspace+"/exec", bytes.NewReader(b))
-	if err != nil {
-		return nil, err
-	}
-	if c.token != "" {
-		r.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Accept", "text/event-stream")
-	if c.debug {
-		c.debugRequest(r)
-	}
-	if c.curl {
-		c.printCurl(r, b)
-		return nil, ErrDryRun
-	}
-	resp, err := c.http.Do(r)
+	resp, err := c.send(ctx, call{
+		method: http.MethodPost, path: "/workspaces/" + url.PathEscape(workspace) + "/exec",
+		body: req, accept: "text/event-stream", agent: true,
+	})
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if c.debug {
-		c.debugResponse(resp)
-	}
-	if resp.StatusCode >= 400 {
-		return nil, newAPIError(resp)
-	}
 	return readExecEvents(resp.Body, stdout, stderr)
 }
 
 // readExecEvents passes the output on and returns the command's status.
-func readExecEvents(body io.Reader, stdout, stderr io.Writer) (*models.ExecStatus, error) {
+func readExecEvents(body io.Reader, stdout, stderr io.Writer) (*ExecStatus, error) {
 	rd := bufio.NewReader(body)
 	event := ""
 	for {
@@ -114,7 +104,7 @@ func readExecEvents(body io.Reader, stdout, stderr io.Writer) (*models.ExecStatu
 				return nil, err
 			}
 		case "exit":
-			var st models.ExecStatus
+			var st ExecStatus
 			if err := json.Unmarshal([]byte(data), &st); err != nil {
 				return nil, fmt.Errorf("read the command's status: %w", err)
 			}

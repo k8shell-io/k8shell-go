@@ -1,13 +1,12 @@
 // Copyright 2026 The k8shell Authors.
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 package k8shell
 
 import (
 	"context"
+	"net/url"
 	"strconv"
-
-	"github.com/k8shell-io/common/pkg/models"
 )
 
 // OnboardRuleFilter narrows the results of ListOnboardRules. Zero values
@@ -18,103 +17,92 @@ type OnboardRuleFilter struct {
 	Action string
 }
 
-// queryCondition is the outgoing wire shape of a single filter condition in
-// a query payload, matching models.QueryCondition's JSON shape. That type
-// only implements UnmarshalJSON (for parsing responses from a _schema
-// endpoint) and has no json tags of its own, so it can't be used to marshal
-// a request body — this local type fills that gap.
-type queryCondition struct {
-	Field string   `json:"field"`
-	Op    string   `json:"op"`
-	Value []string `json:"value"`
-}
-
-// queryFilters is the outgoing wire shape of a query payload's filter group,
-// matching models.QueryFilters but using queryCondition for its conditions.
-type queryFilters struct {
-	Op         string           `json:"op"`
-	Conditions []queryCondition `json:"conditions"`
-}
-
-// queryPayload is the outgoing wire shape of a client-issued query, matching
-// models.QueryPayload. Only Filters is populated here; sort/paging use the
-// resource's own defaults.
-type queryPayload struct {
-	Filters *queryFilters `json:"filters,omitempty"`
-}
-
 // ListOnboardRules returns the onboard rules scoped to org, optionally
 // narrowed by filter, via the resource's _query endpoint (there is no plain
 // list endpoint for onboard rules). Passing action="waitlist" via filter is
 // how a caller renders the pending approval queue — there is no separate
-// endpoint for that.
-func (c *Client) ListOnboardRules(ctx context.Context, org string, filter OnboardRuleFilter) ([]models.OnboardRule, error) {
-	var conditions []queryCondition
-	if filter.IDP != "" {
-		conditions = append(conditions, queryCondition{Field: "idp", Op: "eq", Value: []string{filter.IDP}})
+// endpoint for that. It needs the permission onboardrule:list.
+func (c *Client) ListOnboardRules(ctx context.Context, org string, filter OnboardRuleFilter) ([]OnboardRule, error) {
+	conditions := []QueryCondition{}
+	for _, f := range []struct{ field, value string }{
+		{"idp", filter.IDP}, {"status", filter.Status}, {"action", filter.Action},
+	} {
+		if f.value != "" {
+			conditions = append(conditions, QueryCondition{Field: f.field, Op: "eq", Value: []string{f.value}})
+		}
 	}
-	if filter.Status != "" {
-		conditions = append(conditions, queryCondition{Field: "status", Op: "eq", Value: []string{filter.Status}})
-	}
-	if filter.Action != "" {
-		conditions = append(conditions, queryCondition{Field: "action", Op: "eq", Value: []string{filter.Action}})
-	}
-
-	var payload queryPayload
-	if len(conditions) > 0 {
-		payload.Filters = &queryFilters{Op: "and", Conditions: conditions}
-	}
-
-	var rules []models.OnboardRule
-	if err := c.post(ctx, "/api/v1/organizations/"+org+"/onboard-rules/_query", payload, &rules); err != nil {
-		return nil, err
-	}
-	return rules, nil
+	return allPages(func(limit, offset int64) ([]OnboardRule, error) {
+		query := QueryPayload{Page: &QueryPage{Limit: limit, Offset: offset}}
+		if len(conditions) > 0 {
+			query.Filters = &QueryFilters{Op: "and", Conditions: conditions}
+		}
+		var rules []OnboardRule
+		if err := c.post(ctx, "/organizations/"+url.PathEscape(org)+"/onboard-rules/_query", query, &rules); err != nil {
+			return nil, err
+		}
+		return rules, nil
+	})
 }
 
 // CreateOnboardRule registers a new onboard rule scoped to org — a standing
-// pattern policy, or a one-off decision for a specific username — and returns it.
-func (c *Client) CreateOnboardRule(ctx context.Context, org string, req models.OnboardRuleCreateRequest) (*models.OnboardRule, error) {
-	var rule models.OnboardRule
-	if err := c.post(ctx, "/api/v1/organizations/"+org+"/onboard-rules", req, &rule); err != nil {
+// pattern policy, or a one-off decision for a specific username — and returns
+// it. It needs the permission onboardrule:create.
+func (c *Client) CreateOnboardRule(ctx context.Context, org string, req OnboardRuleCreateRequest) (*OnboardRule, error) {
+	var rule OnboardRule
+	if err := c.post(ctx, "/organizations/"+url.PathEscape(org)+"/onboard-rules", req, &rule); err != nil {
 		return nil, err
 	}
 	return &rule, nil
 }
 
 // UpdateOnboardRule fully replaces the mutable fields of an onboard rule and
-// returns the updated record. idp/usernamePattern/org are immutable — delete
-// and recreate the rule to change them.
-func (c *Client) UpdateOnboardRule(ctx context.Context, org string, id int32, req models.OnboardRuleUpdateRequest) (*models.OnboardRule, error) {
-	var rule models.OnboardRule
-	if err := c.patch(ctx, "/api/v1/organizations/"+org+"/onboard-rules/"+strconv.Itoa(int(id)), req, &rule); err != nil {
+// returns the updated record. idp and org are immutable — delete and recreate
+// the rule to change them. UsernamePattern is required. It needs the
+// permission onboardrule:update.
+func (c *Client) UpdateOnboardRule(ctx context.Context, org string, id int64, req OnboardRuleUpdateRequest) (*OnboardRule, error) {
+	var rule OnboardRule
+	if err := c.patch(ctx, "/organizations/"+url.PathEscape(org)+"/onboard-rules/"+strconv.FormatInt(id, 10), req, &rule); err != nil {
 		return nil, err
 	}
 	return &rule, nil
 }
 
-// DeleteOnboardRule removes an onboard rule from the registry.
-func (c *Client) DeleteOnboardRule(ctx context.Context, org string, id int32) error {
-	return c.delete(ctx, "/api/v1/organizations/"+org+"/onboard-rules/"+strconv.Itoa(int(id)))
+// DeleteOnboardRule removes an onboard rule from the registry. It needs the
+// permission onboardrule:delete.
+func (c *Client) DeleteOnboardRule(ctx context.Context, org string, id int64) error {
+	return c.delete(ctx, "/organizations/"+url.PathEscape(org)+"/onboard-rules/"+strconv.FormatInt(id, 10), nil, nil)
+}
+
+// OnboardApproval is the result of ApproveOnboardRule.
+type OnboardApproval struct {
+	Approved bool `json:"approved"`
+	// Onboarded is false when the rule was approved but the user could not be
+	// onboarded yet: that happens at the user's next login. Message says so.
+	Onboarded bool         `json:"onboarded"`
+	User      *UserProfile `json:"user,omitzero"`
+	Message   string       `json:"message,omitzero"`
 }
 
 // ApproveOnboardRule approves a pending ("waitlist") onboard rule, flipping
 // its action to "allow", and immediately onboards the user it names rather
-// than waiting for their next login attempt.
-func (c *Client) ApproveOnboardRule(ctx context.Context, org string, id int32) (*models.User, error) {
-	var u models.User
-	if err := c.post(ctx, "/api/v1/organizations/"+org+"/onboard-rules/"+strconv.Itoa(int(id))+"/approve", struct{}{}, &u); err != nil {
+// than waiting for their next login attempt. When that is not possible,
+// Onboarded is false and it happens at the next sign-in. It needs the
+// permission onboardrule:update.
+func (c *Client) ApproveOnboardRule(ctx context.Context, org string, id int64) (*OnboardApproval, error) {
+	var out OnboardApproval
+	if err := c.post(ctx, "/organizations/"+url.PathEscape(org)+"/onboard-rules/"+strconv.FormatInt(id, 10)+"/approve", nil, &out); err != nil {
 		return nil, err
 	}
-	return &u, nil
+	return &out, nil
 }
 
 // RejectOnboardRule rejects a pending ("waitlist") onboard rule, flipping its
 // action to "reject" so the user cannot re-trigger a new waitlist entry by
-// trying again, and returns the updated rule.
-func (c *Client) RejectOnboardRule(ctx context.Context, org string, id int32, req models.OnboardRuleRejectRequest) (*models.OnboardRule, error) {
-	var rule models.OnboardRule
-	if err := c.post(ctx, "/api/v1/organizations/"+org+"/onboard-rules/"+strconv.Itoa(int(id))+"/reject", req, &rule); err != nil {
+// trying again, and returns the updated rule. It needs the permission
+// onboardrule:update.
+func (c *Client) RejectOnboardRule(ctx context.Context, org string, id int64, req OnboardRuleRejectRequest) (*OnboardRule, error) {
+	var rule OnboardRule
+	if err := c.post(ctx, "/organizations/"+url.PathEscape(org)+"/onboard-rules/"+strconv.FormatInt(id, 10)+"/reject", req, &rule); err != nil {
 		return nil, err
 	}
 	return &rule, nil
