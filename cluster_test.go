@@ -1,5 +1,5 @@
 // Copyright 2026 The k8shell Authors.
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: Apache-2.0
 
 package k8shell
 
@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/k8shell-io/common/pkg/models"
 )
 
 func TestClusterCalls(t *testing.T) {
@@ -30,7 +28,7 @@ func TestClusterCalls(t *testing.T) {
 		case "GET /api/v1/clusters/tc-1":
 			_, _ = w.Write([]byte(`{"id":"tc-1","name":"lab","phase":"ready"}`))
 		case "POST /api/v1/clusters":
-			var req models.CreateClusterRequest
+			var req CreateClusterRequest
 			b, _ := io.ReadAll(r.Body)
 			if json.Unmarshal(b, &req) != nil || req.Name != "lab" || req.Plan != "small" || req.Username != "" {
 				t.Errorf("create body %s", b)
@@ -68,7 +66,7 @@ func TestClusterCalls(t *testing.T) {
 	if cl, err := c.GetCluster(ctx, "tc-1"); err != nil || cl.Phase != "ready" {
 		t.Fatalf("get %v %v", cl, err)
 	}
-	if cl, err := c.CreateCluster(ctx, models.CreateClusterRequest{Name: "lab", Plan: "small"}); err != nil || cl.Phase != "provisioning" {
+	if cl, err := c.CreateCluster(ctx, CreateClusterRequest{Name: "lab", Plan: "small"}); err != nil || cl.Phase != "provisioning" {
 		t.Fatalf("create %v %v", cl, err)
 	}
 	if err := c.DeleteCluster(ctx, "tc-1"); err != nil {
