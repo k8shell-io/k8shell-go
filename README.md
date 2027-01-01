@@ -99,7 +99,7 @@ describes them all.
 | Clusters | `ListClusterPlans`, `ListClusters`, `GetCluster`, `CreateCluster`, `DeleteCluster`, `GetClusterKubeconfig` |
 | Users | `GetProfile`, `GetCapabilities`, `ListUsers`, `QueryUsers`, `CreateUser`, `DeleteUser`, `GetUserProfile`, `UpdateUserProfile`, `SetUserPassword`, `ClearUserPasswordLockout`, `GetUserBlueprints` |
 | Users' roles and SSH keys | `AddUserRoles`, `RemoveUserRoles`, `AddUserKeys`, `ListUserAuthKeys`, `RemoveUserAuthKey` |
-| Credentials | `ListUserCredentials`, `GetUserCredential`, `ResolveUserCredential`, `UpdateUserCredential`, `DeleteUserCredential`, `AddGitUserCredential`, `AddRegistryUserCredential`, `AddKubernetesUserCredential`, `AddHTTPUserCredential` |
+| Credentials | `ListUserCredentials`, `GetUserCredential`, `UpdateUserCredential`, `DeleteUserCredential`, `AddGitUserCredential`, `AddRegistryUserCredential`, `AddKubernetesUserCredential`, `AddHTTPUserCredential` |
 | Access tokens | `ListUserTokens`, `GetUserToken`, `CreateUserToken`, `UpdateUserToken`, `DeleteUserToken` |
 | Organizations | `ListOrganizations`, `GetOrganization`, `CreateOrganization`, `UpdateOrganization`, `DeleteOrganization`, `SetBlueprintOrgRoles` |
 | Onboarding rules | `ListOnboardRules`, `CreateOnboardRule`, `UpdateOnboardRule`, `DeleteOnboardRule`, `ApproveOnboardRule`, `RejectOnboardRule` |

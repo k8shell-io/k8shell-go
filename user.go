@@ -203,22 +203,6 @@ func (c *Client) GetUserCredential(ctx context.Context, username string, id int6
 	return &creds[0], nil
 }
 
-// ResolveUserCredential returns the named user's credential for the given
-// service name and scope, as resolved by the server (e.g. narrowest matching
-// scope wins). Unlike GetUserCredential, which looks a credential up by its
-// stored ID, this mirrors the server's /credentials/{service_name}?scope=
-// resolution endpoint used by credential helpers (git, docker, kubernetes). It
-// needs the permission user:read:credentials:<type>.
-func (c *Client) ResolveUserCredential(ctx context.Context, username, serviceName, scope string) (*UserCredential, error) {
-	q := url.Values{}
-	q.Set("scope", scope)
-	var cred UserCredential
-	if err := c.get(ctx, userPath(username)+"/credentials/"+url.PathEscape(serviceName), q, &cred); err != nil {
-		return nil, err
-	}
-	return &cred, nil
-}
-
 // UpdateUserCredential partially updates the named user's credential with the
 // given type and ID and returns the updated record. Only non-nil fields in req
 // are applied. It needs the permission user:write:credentials:<type>.

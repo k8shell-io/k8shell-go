@@ -60,15 +60,6 @@
      "type": "string"
     }
    },
-   "GitPath": {
-    "description": "`{host}/{repository path}/{endpoint}`, e.g.\n`github.com/acme/app.git/info/refs`. The endpoint is `info/refs`\n(GET, with `service`), `git-upload-pack` or `git-receive-pack` (POST);\nanything else is 404.\n",
-    "in": "path",
-    "name": "path",
-    "required": true,
-    "schema": {
-     "type": "string"
-    }
-   },
    "Id": {
     "in": "path",
     "name": "id",
@@ -108,14 +99,6 @@
    "RoleName": {
     "in": "path",
     "name": "role_name",
-    "required": true,
-    "schema": {
-     "type": "string"
-    }
-   },
-   "ServiceName": {
-    "in": "path",
-    "name": "service_name",
     "required": true,
     "schema": {
      "type": "string"
@@ -6006,11 +5989,6 @@
     "scheme": "bearer",
     "type": "http"
    },
-   "gitBasic": {
-    "description": "Git proxy only. A personal access token (`k8sh_...`) as the Basic\npassword (the username is ignored), capped by its `git:fetch` /\n`git:push` scopes. A request without one gets a 401 with\n`WWW-Authenticate: Basic realm=\"k8shell\"`, which makes git ask its\ncredential helper.\n",
-    "scheme": "basic",
-    "type": "http"
-   },
    "sessionCookie": {
     "description": "Browser session cookie (name configurable via http.cookie.name).",
     "in": "cookie",
@@ -8298,38 +8276,6 @@
      "me"
     ]
    }
-  },
-  "/api/v1/me/credentials/{service_name}": {
-   "get": {
-    "operationId": "getMyCredential",
-    "parameters": [
-     {
-      "in": "query",
-      "name": "scope",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "$ref": "#/components/responses/UserCredential"
-     },
-     "default": {
-      "$ref": "#/components/responses/Error"
-     }
-    },
-    "summary": "The credential for a service and scope.",
-    "tags": [
-     "me"
-    ]
-   },
-   "parameters": [
-    {
-     "$ref": "#/components/parameters/ServiceName"
-    }
-   ]
   },
   "/api/v1/me/credentials/{type}/{id}": {
    "delete": {
@@ -11054,41 +11000,6 @@
     ]
    }
   },
-  "/api/v1/users/{username}/credentials/{service_name}": {
-   "get": {
-    "operationId": "getUserCredential",
-    "parameters": [
-     {
-      "in": "query",
-      "name": "scope",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "$ref": "#/components/responses/UserCredential"
-     },
-     "default": {
-      "$ref": "#/components/responses/Error"
-     }
-    },
-    "summary": "The credential for a service and scope.",
-    "tags": [
-     "users"
-    ]
-   },
-   "parameters": [
-    {
-     "$ref": "#/components/parameters/Username"
-    },
-    {
-     "$ref": "#/components/parameters/ServiceName"
-    }
-   ]
-  },
   "/api/v1/users/{username}/credentials/{type}/{id}": {
    "delete": {
     "operationId": "removeUserCredential",
@@ -13083,197 +12994,6 @@
      "$ref": "#/components/parameters/WorkspaceName"
     }
    ]
-  },
-  "/git/{path}": {
-   "get": {
-    "description": "Proxies git's `info/refs` to the upstream host with the user's stored\ngit credential covering the repository; the proxy only connects to\nhosts and paths one of the user's git credentials is for. Requires\n`git:fetch` for `service=git-upload-pack` and `git:push` for\n`service=git-receive-pack`, and is accepted only from the pod IP of\none of the token owner's running workspaces.\n",
-    "operationId": "gitInfoRefs",
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/GitPath"
-     },
-     {
-      "in": "query",
-      "name": "service",
-      "required": true,
-      "schema": {
-       "enum": [
-        "git-upload-pack",
-        "git-receive-pack"
-       ],
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/x-git-receive-pack-advertisement": {
-        "schema": {
-         "format": "binary",
-         "type": "string"
-        }
-       },
-       "application/x-git-upload-pack-advertisement": {
-        "schema": {
-         "format": "binary",
-         "type": "string"
-        }
-       }
-      },
-      "description": "Upstream ref advertisement, streamed through."
-     },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      },
-      "description": "Missing or invalid access token; carries a Basic challenge.",
-      "headers": {
-       "WWW-Authenticate": {
-        "schema": {
-         "type": "string"
-        }
-       }
-      }
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      },
-      "description": "Denied by policy or token scopes, or not called from one of the caller's running workspaces."
-     },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      },
-      "description": "Not a git endpoint, or no stored git credential covers the repository."
-     },
-     "502": {
-      "description": "Upstream unreachable, rejected the stored credential, or redirected."
-     },
-     "default": {
-      "$ref": "#/components/responses/Error"
-     }
-    },
-    "security": [
-     {
-      "gitBasic": []
-     }
-    ],
-    "summary": "Git ref advertisement (info/refs), proxied upstream.",
-    "tags": [
-     "git"
-    ]
-   },
-   "post": {
-    "description": "Proxies `git-upload-pack` (requires `git:fetch`) or `git-receive-pack`\n(requires `git:push`). Request and response bodies stream through\nunbuffered; `Content-Encoding` and `Git-Protocol` pass through\nuntouched. Same credential and workspace rules as the GET.\n",
-    "operationId": "gitService",
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/GitPath"
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/x-git-receive-pack-request": {
-       "schema": {
-        "format": "binary",
-        "type": "string"
-       }
-      },
-      "application/x-git-upload-pack-request": {
-       "schema": {
-        "format": "binary",
-        "type": "string"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/x-git-receive-pack-result": {
-        "schema": {
-         "format": "binary",
-         "type": "string"
-        }
-       },
-       "application/x-git-upload-pack-result": {
-        "schema": {
-         "format": "binary",
-         "type": "string"
-        }
-       }
-      },
-      "description": "Upstream pack result, streamed through."
-     },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      },
-      "description": "Missing or invalid access token; carries a Basic challenge.",
-      "headers": {
-       "WWW-Authenticate": {
-        "schema": {
-         "type": "string"
-        }
-       }
-      }
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      },
-      "description": "Denied by policy or token scopes, or not called from one of the caller's running workspaces."
-     },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorResponse"
-        }
-       }
-      },
-      "description": "Not a git endpoint, or no stored git credential covers the repository."
-     },
-     "502": {
-      "description": "Upstream unreachable, rejected the stored credential, or redirected."
-     },
-     "default": {
-      "$ref": "#/components/responses/Error"
-     }
-    },
-    "security": [
-     {
-      "gitBasic": []
-     }
-    ],
-    "summary": "Git upload-pack / receive-pack, proxied upstream.",
-    "tags": [
-     "git"
-    ]
-   }
   }
  },
  "security": [
@@ -13357,10 +13077,6 @@
   {
    "description": "WebSocket terminal and file sessions, and file transfer.",
    "name": "interactive"
-  },
-  {
-   "description": "Git smart-HTTP proxy for workspaces, using the user's stored git credentials.",
-   "name": "git"
   }
  ]
 }
